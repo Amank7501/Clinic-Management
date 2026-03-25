@@ -1,0 +1,246 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  RECEPTIONIST
+  DOCTOR
+  PATIENT
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CHECKED_IN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+  RESCHEDULED
+}
+
+enum SlotStatus {
+  AVAILABLE
+  BOOKED
+  BLOCKED
+}
+
+enum InvoiceStatus {
+  PENDING
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+enum NotificationChannel {
+  SMS
+  WHATSAPP
+  EMAIL
+  IN_APP
+}
+
+enum NotificationType {
+  APPOINTMENT_CREATED
+  REMINDER
+  CANCELLED
+  UPDATED
+}
+
+enum DayOfWeek {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum OverrideType {
+  FULL_DAY_OFF
+  PARTIAL
+  SLOT_BLOCK
+}
+
+model Clinic {
+  id        String   @id @default(uuid())
+  name      String
+  address   String?
+  phone     String?
+  email     String?
+  logo      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  users     User[]
+
+  @@map("clinics")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  password     String
+  firstName    String
+  lastName     String
+  phone        String?
+  role         Role
+  avatar       String?
+  isActive     Boolean  @default(true)
+  clinicId     String
+  clinic       Clinic   @relation(fields: [clinicId], references: [id])
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  specialization String?
+
+  // Doctor relations
+  doctorAvailabilities DoctorAvailability[]
+  doctorOverrides      AvailabilityOverride[]
+  doctorSlots          TimeSlot[]           @relation("DoctorSlots")
+  doctorAppointments   Appointment[]        @relation("DoctorAppointments")
+  prescriptionsGiven   Prescription[]       @relation("DoctorPrescriptions")
+
+  // Patient relations
+  patientAppointments  Appointment[]        @relation("PatientAppointments")
+  prescriptionsReceived Prescription[]      @relation("PatientPrescriptions")
+  patientInvoices      Invoice[]            @relation("PatientInvoices")
+
+  // Notifications
+  notifications        Notification[]
+
+  @@map("users")
+}
+
+model DoctorAvailability {
+  id           String    @id @default(uuid())
+  doctorId     String
+  doctor       User      @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  dayOfWeek    DayOfWeek
+  startTime    String    // "09:00"
+  endTime      String    // "13:00"
+  slotDuration Int       @default(15) // minutes
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([doctorId, dayOfWeek, startTime])
+  @@map("doctor_availabilities")
+}
+
+model AvailabilityOverride {
+  id        String       @id @default(uuid())
+  doctorId  String
+  doctor    User         @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  date      DateTime     @db.Date
+  type      OverrideType
+  startTime String?      // "09:00"
+  endTime   String?      // "12:00"
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@index([doctorId, date])
+  @@map("availability_overrides")
+}
+
+model TimeSlot {
+  id        String     @id @default(uuid())
+  doctorId  String
+  doctor    User       @relation("DoctorSlots", fields: [doctorId], references: [id], onDelete: Cascade)
+  date      DateTime   @db.Date
+  startTime String     // "09:00"
+  endTime   String     // "09:15"
+  status    SlotStatus @default(AVAILABLE)
+  blockReason String?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  appointment Appointment?
+
+  @@unique([doctorId, date, startTime])
+  @@index([doctorId, date])
+  @@index([date, status])
+  @@map("time_slots")
+}
+
+model Appointment {
+  id          String            @id @default(uuid())
+  patientId   String
+  patient     User              @relation("PatientAppointments", fields: [patientId], references: [id])
+  doctorId    String
+  doctor      User              @relation("DoctorAppointments", fields: [doctorId], references: [id])
+  slotId      String            @unique
+  slot        TimeSlot          @relation(fields: [slotId], references: [id])
+  status      AppointmentStatus @default(SCHEDULED)
+  reason      String?
+  notes       String?
+  checkInTime DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  prescription Prescription?
+  invoice      Invoice?
+
+  @@index([doctorId, status])
+  @@index([patientId, status])
+  @@map("appointments")
+}
+
+model Prescription {
+  id            String   @id @default(uuid())
+  appointmentId String   @unique
+  appointment   Appointment @relation(fields: [appointmentId], references: [id])
+  doctorId      String
+  doctor        User     @relation("DoctorPrescriptions", fields: [doctorId], references: [id])
+  patientId     String
+  patient       User     @relation("PatientPrescriptions", fields: [patientId], references: [id])
+  diagnosis     String?
+  medications   String?  // JSON string of medications
+  notes         String?
+  fileUrl       String?  // prescription file upload
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("prescriptions")
+}
+
+model Invoice {
+  id            String        @id @default(uuid())
+  appointmentId String        @unique
+  appointment   Appointment   @relation(fields: [appointmentId], references: [id])
+  patientId     String
+  patient       User          @relation("PatientInvoices", fields: [patientId], references: [id])
+  amount        Float
+  tax           Float         @default(0)
+  discount      Float         @default(0)
+  totalAmount   Float
+  status        InvoiceStatus @default(PENDING)
+  paidAt        DateTime?
+  invoiceNumber String        @unique
+  description   String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([patientId])
+  @@index([status])
+  @@map("invoices")
+}
+
+model Notification {
+  id        String              @id @default(uuid())
+  userId    String
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      NotificationType    @default(APPOINTMENT_CREATED)
+  channel   NotificationChannel @default(IN_APP)
+  isRead    Boolean             @default(false)
+  sentAt    DateTime            @default(now())
+  createdAt DateTime            @default(now())
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
